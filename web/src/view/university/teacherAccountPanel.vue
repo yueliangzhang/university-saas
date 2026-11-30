@@ -18,12 +18,12 @@
           <el-button @click="resetSearch">重置</el-button>
         </el-form-item>
       </el-form>
-      <el-table v-if="mode === 'accounts'" ref="accountTable" v-loading="loading" :data="pageRows" row-key="id" style="width:100%" empty-text="暂无符合条件的教师" @selection-change="selectedAccounts = $event">
+      <el-table v-if="mode === 'accounts'" ref="accountTable" v-loading="loading" :data="pageRows" row-key="id" style="width:100%" empty-text="暂无符合条件的教师" @selection-change="selectedAccounts = $event" @sort-change="changeAccountSort">
         <el-table-column type="selection" width="48" :selectable="row => row.status === 1 && !!account(row.id)" />
-        <el-table-column prop="teacherNo" label="工号" min-width="120" />
-        <el-table-column prop="name" label="姓名" min-width="140" />
-        <el-table-column label="账号状态" min-width="130"><template #default="{row}"><el-tag v-if="account(row.id)" :type="account(row.id).status===1?'success':'info'">{{account(row.id).status===1?'正常':'停用'}}</el-tag><el-tag v-else type="warning">未开通</el-tag></template></el-table-column>
-        <el-table-column label="最后登录时间" min-width="180">
+        <el-table-column prop="teacherNo" label="工号" min-width="120" sortable="custom" />
+        <el-table-column prop="name" label="姓名" min-width="140" sortable="custom" />
+        <el-table-column prop="accountStatus" label="账号状态" min-width="130" sortable="custom"><template #default="{row}"><el-tag v-if="account(row.id)" :type="account(row.id).status===1?'success':'info'">{{account(row.id).status===1?'正常':'停用'}}</el-tag><el-tag v-else type="warning">未开通</el-tag></template></el-table-column>
+        <el-table-column prop="lastLoginAt" label="最后登录时间" min-width="180" sortable="custom">
           <template #default="{ row }">
             {{ account(row.id)?.lastLoginAt ? formatTimeToStr(account(row.id).lastLoginAt) : '—' }}
           </template>
@@ -83,6 +83,25 @@ const resetSelected = async () => {
     batchResetting.value = false
   }
 }
+const accountByTeacher = computed(() => new Map(accounts.value.map(item => [item.teacherId, item])))
+const account = id => accountByTeacher.value.get(id)
+const accountSort = ref(null)
+const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
+const accountSortValues = {
+  teacherNo: row => row.teacherNo,
+  name: row => row.name,
+  accountStatus: row => account(row.id)?.status ?? 0,
+  lastLoginAt: row => {
+    const timestamp = Date.parse(account(row.id)?.lastLoginAt)
+    return Number.isFinite(timestamp) ? timestamp : null
+  }
+}
+function changeAccountSort({ prop, order }) {
+  accountSort.value = order ? { prop, direction: order === 'ascending' ? 1 : -1 } : null
+  accountPagination.page = 1
+  accountTable.value?.clearSelection()
+}
+
 const accountPagination = reactive({ page: 1, pageSize: 10 })
 const advisorPagination = reactive({ page: 1, pageSize: 10 })
 const pagination = computed(() => props.mode === 'accounts' ? accountPagination : advisorPagination)
@@ -96,9 +115,19 @@ const rows = computed(() => {
   const { appliedKeyword: keyword, appliedCollegeId: collegeId } = filters.value
   const matches = (...values) => !keyword || values.some(value => String(value ?? '').toLowerCase().includes(keyword))
   if (props.mode === 'accounts') {
-    return teachers.value.filter(teacher =>
+    const filtered = teachers.value.filter(teacher =>
       (!collegeId || teacher.collegeId === collegeId) && matches(teacher.name, teacher.teacherNo)
     )
+    if (!accountSort.value) return filtered
+    const { prop, direction } = accountSort.value
+    const value = accountSortValues[prop]
+    return filtered.sort((left, right) => {
+      const a = value(left)
+      const b = value(right)
+      if (a == null || b == null) return Number(a == null) - Number(b == null)
+      const comparison = typeof a === 'number' ? a - b : collator.compare(a, b)
+      return comparison * direction
+    })
   }
   return classes.value.filter(row => {
     if (collegeId && collegeByMajor.value.get(row.majorId) !== collegeId) return false
@@ -160,7 +189,6 @@ const load = async () => {
     if (version === loadVersion) loading.value = false
   }
 }
-const account=id=>accounts.value.find(a=>a.teacherId===id)
 const advisor = id => advisorByClass.value.get(id) || ''
 const passwordDialog=(row,isReset)=>{selected.value=row;reset.value=isReset;password.value='';dialog.value=true}
 const savePassword=async()=>{saving.value=true;try{await api(reset.value?'/uni/teacher-accounts/reset-password':'/uni/teacher-accounts','post',{teacherId:selected.value.id,password:"123456"});ElMessage.success('操作成功');dialog.value=false;password.value='';await load()}catch(e){ElMessage.error(e.message||'操作失败')}finally{saving.value=false}}
@@ -169,6 +197,7 @@ const setAdvisor=async(classId,teacherId)=>{try{await api('/uni/class-advisors',
 onMounted(load)
 watch(() => props.mode, () => {
   selectedAccounts.value = []
+  accountSort.value = null
   load()
 })
 </script>
