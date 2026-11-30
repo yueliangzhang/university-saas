@@ -121,6 +121,15 @@ func universityLeaveReport(c *gin.Context) {
 		leaveFail(c, 400, "组织或学生筛选不合法")
 		return
 	}
+	query := scope.Session(&gorm.Session{}).Joins("JOIN uni_leave_requests l ON l.tenant_id=s.tenant_id AND l.student_id=s.id").
+		Where("l.start_at<? AND l.end_at>?", end.Format(time.DateTime), start.Format(time.DateTime))
+	if kind != "" {
+		query = query.Where("l.leave_type=?", kind)
+	}
+	if c.Query("view") == "details" && format == "" {
+		reportLeaveDetails(c, query)
+		return
+	}
 	result := reportResult{From: from, To: to, Dimension: key}
 	if err := db.Table("uni_tenants").Select("name").Where("id=?", c.MustGet("monitorTenant")).Scan(&result.SchoolName).Error; err != nil {
 		leaveFail(c, 500, "读取高校名称失败")
@@ -136,11 +145,6 @@ func universityLeaveReport(c *gin.Context) {
 	if len(roster) > 10000 {
 		leaveFail(c, 400, "分组超过10000个，请缩小筛选范围")
 		return
-	}
-	query := scope.Session(&gorm.Session{}).Joins("JOIN uni_leave_requests l ON l.tenant_id=s.tenant_id AND l.student_id=s.id").
-		Where("l.start_at<? AND l.end_at>?", end.Format(time.DateTime), start.Format(time.DateTime))
-	if kind != "" {
-		query = query.Where("l.leave_type=?", kind)
 	}
 	var records []reportRecord
 	err = query.Select(dimension.key + " AS group_id,s.id AS student_id,l.leave_type,l.status,l.start_at,l.end_at").
@@ -159,6 +163,43 @@ func universityLeaveReport(c *gin.Context) {
 		return
 	}
 	leaveOK(c, result)
+}
+
+type reportLeaveDetail struct {
+	ID              uint64    `json:"id"`
+	StudentName     string    `json:"studentName"`
+	StudentNo       string    `json:"studentNo"`
+	ClassName       string    `json:"className"`
+	LeaveType       string    `json:"leaveType"`
+	Status          string    `json:"status"`
+	StartAt         time.Time `json:"startAt"`
+	EndAt           time.Time `json:"endAt"`
+	DurationSeconds int64     `json:"durationSeconds"`
+}
+
+func reportLeaveDetails(c *gin.Context, query *gorm.DB) {
+	page, pageErr := strconv.Atoi(c.DefaultQuery("page", "1"))
+	size, sizeErr := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
+	if pageErr != nil || sizeErr != nil || page < 1 || page > 1000000 || size < 1 || size > 100 {
+		leaveFail(c, 400, "明细分页参数不合法")
+		return
+	}
+	var total int64
+	var rows = make([]reportLeaveDetail, 0, size)
+	if err := query.Count(&total).Error; err != nil {
+		leaveFail(c, 500, "统计请假学生明细失败")
+		return
+	}
+	if err := query.Select("l.id,s.name AS student_name,s.student_no,cl.name AS class_name,l.leave_type,l.status,l.start_at,l.end_at").
+		Order("l.start_at DESC,l.id DESC").Limit(size).Offset((page - 1) * size).Scan(&rows).Error; err != nil {
+		leaveFail(c, 500, "查询请假学生明细失败")
+		return
+	}
+	for i := range rows {
+		row := &rows[i]
+		row.DurationSeconds = int64(reportWallTime(row.EndAt).Sub(reportWallTime(row.StartAt)) / time.Second)
+	}
+	leaveOK(c, gin.H{"list": rows, "total": total, "page": page, "pageSize": size})
 }
 
 // DATETIME values are wall-clock timestamps. Normalize their location without shifting them.

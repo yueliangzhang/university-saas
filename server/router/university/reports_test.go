@@ -79,6 +79,22 @@ func TestUniversityLeaveReport(t *testing.T) {
 	if group := report.Groups[0]; group.ID != 1 || group.Rate != 50 || group.Reviewed != 2 {
 		t.Fatalf("unexpected class group: %+v", group)
 	}
+	details := get(query + "&view=details&leaveType=sick&page=2&pageSize=1")
+	var detailResponse struct {
+		Data struct {
+			List  []reportLeaveDetail
+			Total int
+		}
+	}
+	if err := json.Unmarshal(details.Body.Bytes(), &detailResponse); err != nil || details.Code != http.StatusOK ||
+		detailResponse.Data.Total != 2 || len(detailResponse.Data.List) != 1 {
+		t.Fatalf("details: %d %s (%v)", details.Code, details.Body, err)
+	}
+	row := detailResponse.Data.List[0]
+	if row.ID != 1 || row.StudentNo != "A01" || row.StudentName != "First" ||
+		row.ClassName != "Class One" || row.Status != "approved" || row.DurationSeconds != 7*3600 {
+		t.Fatalf("unexpected detail: %+v", row)
+	}
 	ex := get(query + "&format=xlsx")
 	if ex.Code != http.StatusOK {
 		t.Fatalf("export: %d %s", ex.Code, ex.Body)
@@ -92,7 +108,7 @@ func TestUniversityLeaveReport(t *testing.T) {
 	if err != nil || len(rows) < 6 || rows[5][1] != "1" {
 		t.Fatalf("unexpected export: %v %v", rows, err)
 	}
-	for _, invalid := range []string{"from=2026-05-02&to=2028-05-03", query + "&leaveType=invalid"} {
+	for _, invalid := range []string{"from=2026-05-02&to=2028-05-03", query + "&leaveType=invalid", query + "&view=details&pageSize=101"} {
 		if result := get(invalid); result.Code != http.StatusBadRequest {
 			t.Fatalf("invalid filter %s: %d", invalid, result.Code)
 		}

@@ -43,6 +43,36 @@
         <article v-for="metric in metrics" :key="metric[0]"><span>{{ metric[0] }}</span><strong>{{ metric[1] }}</strong></article>
       </section>
       <section class="report-panel">
+        <h3>请假学生明细</h3>
+        <p class="report-note">每条申请单独列出，请假时长按申请的完整起止时间计算。</p>
+        <el-alert v-if="detailError" :title="detailError" type="error" :closable="false">
+          <el-button link type="primary" @click="loadDetails(detailPage)">重试</el-button>
+        </el-alert>
+        <el-table v-loading="detailLoading" :data="detailRows" row-key="id" stripe empty-text="无符合条件的请假记录">
+          <el-table-column prop="studentName" label="姓名" min-width="100" />
+          <el-table-column prop="studentNo" label="学号" min-width="120" />
+          <el-table-column prop="className" label="班级" min-width="160" show-overflow-tooltip />
+          <el-table-column label="请假类型" min-width="95">
+            <template #default="{ row }">{{ types[row.leaveType] }}</template>
+          </el-table-column>
+          <el-table-column label="审批状态" min-width="100">
+            <template #default="{ row }">{{ statuses[row.status] }}</template>
+          </el-table-column>
+          <el-table-column label="开始时间" min-width="165">
+            <template #default="{ row }">{{ displayTime(row.startAt) }}</template>
+          </el-table-column>
+          <el-table-column label="结束时间" min-width="165">
+            <template #default="{ row }">{{ displayTime(row.endAt) }}</template>
+          </el-table-column>
+          <el-table-column label="请假时长" min-width="130">
+            <template #default="{ row }">{{ displayDuration(row.durationSeconds) }}</template>
+          </el-table-column>
+        </el-table>
+        <el-pagination v-if="detailTotal > detailPageSize" :current-page="detailPage" :total="detailTotal"
+          :page-size="detailPageSize" :pager-count="5" layout="total, prev, pager, next" class="report-pagination"
+          @current-change="loadDetails" />
+      </section>
+      <section class="report-panel">
         <h3>每日已批准请假人数与请假率</h3>
         <v-chart class="report-chart" :option="chart" autoresize />
         <ul class="report-types"><li v-for="(label, key) in types" :key="key">{{ label }} {{ report.types[key] ?? 0 }} 人次</li></ul>
@@ -72,6 +102,7 @@ const VChart = defineAsyncComponent(() => import('./UniversityChart.vue'))
 const props = defineProps({ options: { type: Object, required: true } })
 const periods = { day: '日报', week: '周报', month: '月报', term: '学期报表', custom: '自定义报表' }
 const dimensions = { college: '学院统计', major: '专业统计', class: '班级统计', advisor: '辅导员统计', student: '学生个人统计' }
+const statuses = { pending: '待审批', approved: '已通过', rejected: '已驳回', cancelled: '已撤销' }
 const types = { sick: '病假', personal: '事假', other: '其他' }
 const columns = [
   ['name', '分组'], ['roster', '学生数'], ['requests', '请假人次'], ['students', '涉及学生'],
@@ -93,6 +124,13 @@ const exporting = ref(false)
 const error = ref('')
 const page = ref(1)
 const pageSize = 20
+const detailRows = ref([])
+const detailPage = ref(1)
+const detailPageSize = 20
+const detailTotal = ref(0)
+const detailLoading = ref(false)
+const detailError = ref('')
+let detailVersion = 0
 let appliedParams
 const majors = computed(() => props.options.majors.filter(item => !college.value || String(item.college_id) === String(college.value)))
 const classes = computed(() => props.options.classes.filter(item => major.value
@@ -138,6 +176,39 @@ const displayCell = (row, key) => {
   if (key === 'approvedMinutes') return (row.approvedMinutes / 60).toFixed(1)
   return row[key]
 }
+const displayTime = value => value.replace('T', ' ').slice(0, 19)
+const displayDuration = seconds => {
+  const units = [[86400, '天'], [3600, '小时'], [60, '分钟'], [1, '秒']]
+  const parts = []
+  for (const [size, label] of units) {
+    const count = Math.floor(seconds / size)
+    if (count > 0) parts.push(count + label)
+    seconds %= size
+  }
+  return parts.join(' ') || '0秒'
+}
+async function loadDetails(nextPage) {
+  const version = ++detailVersion
+  detailPage.value = nextPage
+  detailLoading.value = true
+  detailError.value = ''
+  detailRows.value = []
+  try {
+    const response = await request({
+      url: '/uni/monitor/analytics',
+      params: { ...appliedParams, view: 'details', page: nextPage, pageSize: detailPageSize },
+      donNotShowLoading: true
+    })
+    if (version !== detailVersion) return
+    if (response.code !== 0) throw new Error(response.msg)
+    detailRows.value = response.data.list
+    detailTotal.value = response.data.total
+  } catch (cause) {
+    if (version === detailVersion) detailError.value = cause.response?.data?.msg || cause.message || '加载请假明细失败'
+  } finally {
+    if (version === detailVersion) detailLoading.value = false
+  }
+}
 const load = async () => {
   if (loading.value) return
   if (!from.value || !to.value || from.value > to.value) {
@@ -159,6 +230,8 @@ const load = async () => {
     report.value = response.data
     appliedParams = params
     page.value = 1
+    detailTotal.value = 0
+    loadDetails(1)
   } catch (cause) {
     error.value = cause.response?.data?.msg || cause.message || '生成报表失败'
   } finally {

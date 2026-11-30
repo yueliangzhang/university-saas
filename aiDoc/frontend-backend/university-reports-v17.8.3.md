@@ -13,3 +13,5 @@
 `format=xlsx` 导出相同筛选口径的分组明细、汇总和每日趋势。打印使用页面上已生成的报表数据。学期默认起始日在 2 月和 9 月，可通过自定义日期调整。
 
 本版本无需数据库迁移，发布继续使用已有安装与回滚脚本。
+
+统计报表的「请假学生明细」按已生成报表的筛选展示各笔申请。沿用 `GET /uni/monitor/analytics?mode=report`，加 `view=details&page=1&pageSize=20` 返回 `{ list, total, page, pageSize }`。每条明细包含姓名、学号、班级、类型、状态、起止时间及完整申请时长 `durationSeconds`。汇总的已批准时长继续按报表区间计算。
