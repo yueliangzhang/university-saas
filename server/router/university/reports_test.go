@@ -95,6 +95,22 @@ func TestUniversityLeaveReport(t *testing.T) {
 		row.ClassName != "Class One" || row.Status != "approved" || row.DurationSeconds != 7*3600 {
 		t.Fatalf("unexpected detail: %+v", row)
 	}
+	// The detail export uses the same filters but exports all matching rows regardless of page.
+	export := get(query + "&view=details&leaveType=sick&page=2&pageSize=1&format=xlsx")
+	if export.Code != http.StatusOK {
+		t.Fatalf("detail export: %d %s", export.Code, export.Body)
+	}
+	detailBook, err := excelize.OpenReader(bytes.NewReader(export.Body.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer detailBook.Close()
+	exported, err := detailBook.GetRows("请假学生明细")
+	if err != nil || len(exported) != 3 || len(exported[1]) != 8 || len(exported[2]) != 8 ||
+		exported[1][1] != "A02" || exported[1][4] != "待审批" || exported[2][1] != "A01" ||
+		exported[2][4] != "已通过" || exported[2][7] != "7:00:00" {
+		t.Fatalf("unexpected filtered detail export: %v, %v", exported, err)
+	}
 	ex := get(query + "&format=xlsx")
 	if ex.Code != http.StatusOK {
 		t.Fatalf("export: %d %s", ex.Code, ex.Body)

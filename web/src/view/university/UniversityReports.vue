@@ -3,7 +3,6 @@
     <header class="report-heading">
       <div><h2>数据统计与报表中心</h2><p>按时间和组织范围查看历史请假情况。</p></div>
       <div class="report-actions">
-        <el-button :disabled="!report || loading" @click="printReport">打印报表</el-button>
         <el-button :disabled="!report || loading" :loading="exporting" @click="exportReport">导出 Excel</el-button>
       </div>
     </header>
@@ -239,14 +238,16 @@ const load = async () => {
   }
 }
 const exportReport = async () => {
+  if (exporting.value) return
+  const { from, to } = appliedParams
   exporting.value = true
   try {
-    const result = await request({ url: '/uni/monitor/analytics', params: { ...appliedParams, format: 'xlsx' }, responseType: 'blob' })
+    const result = await request({ url: '/uni/monitor/analytics', params: { ...appliedParams, view: 'details', format: 'xlsx' }, responseType: 'blob' })
     if (!result.data?.type?.includes('spreadsheetml')) throw new Error('报表导出失败')
     const url = URL.createObjectURL(result.data)
     const link = document.createElement('a')
     link.href = url
-    link.download = `请假报表-${report.value.from}-${report.value.to}.xlsx`
+    link.download = `请假学生明细-${from}-${to}.xlsx`
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   } catch {
@@ -254,44 +255,6 @@ const exportReport = async () => {
   } finally {
     exporting.value = false
   }
-}
-const printReport = () => {
-  const printWindow = window.open('', '_blank', 'popup')
-  if (!printWindow) {
-    ElMessage.warning('请允许浏览器打开打印窗口')
-    return
-  }
-  printWindow.opener = null
-  const doc = printWindow.document
-  const add = (parent, tag, text) => {
-    const node = doc.createElement(tag)
-    if (text != null) node.textContent = String(text)
-    parent.appendChild(node)
-    return node
-  }
-  doc.title = '高校请假报表'
-  add(doc.head, 'style', 'body{font:14px sans-serif;padding:20px}table{border-collapse:collapse;width:100%;margin-bottom:20px}th,td{border:1px solid #ccc;padding:6px;text-align:left}thead{display:table-header-group}tr{break-inside:avoid}')
-  add(doc.body, 'h1', '高校请假报表')
-  add(doc.body, 'p', `${report.value.schoolName} · ${report.value.from} 至 ${report.value.to}`)
-  add(doc.body, 'p', metrics.value.map(([label, value]) => `${label} ${value}`).join(' · '))
-  add(doc.body, 'p', Object.entries(types).map(([key, label]) => `${label} ${report.value.types[key] ?? 0} 人次`).join(' · '))
-  const table = (title, headers, records) => {
-    add(doc.body, 'h2', title)
-    const grid = add(doc.body, 'table')
-    const head = add(add(grid, 'thead'), 'tr')
-    headers.forEach(label => add(head, 'th', label))
-    const body = add(grid, 'tbody')
-    records.forEach(values => {
-      const row = add(body, 'tr')
-      values.forEach(value => add(row, 'td', value))
-    })
-  }
-  table(dimensions[report.value.dimension], columns.map(field => field[1]), report.value.groups.map(row => columns.map(field => displayCell(row, field[0]))))
-  table('每日已批准请假人数', ['日期', '人数', '请假率', ...Object.values(types)],
-    report.value.trend.map(day => [day.date, day.count, day.rate.toFixed(1) + '%', ...Object.keys(types).map(key => day.types[key] ?? 0)]))
-  printWindow.addEventListener('afterprint', () => printWindow.close(), { once: true })
-  printWindow.focus()
-  printWindow.print()
 }
 onMounted(() => { applyPreset(preset.value); load() })
 </script>

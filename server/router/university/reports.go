@@ -10,6 +10,7 @@ import (
 
 	"github.com/flipped-aurora/gin-vue-admin/server/global"
 	"github.com/gin-gonic/gin"
+	"github.com/xuri/excelize/v2"
 	"gorm.io/gorm"
 )
 
@@ -126,8 +127,12 @@ func universityLeaveReport(c *gin.Context) {
 	if kind != "" {
 		query = query.Where("l.leave_type=?", kind)
 	}
-	if c.Query("view") == "details" && format == "" {
-		reportLeaveDetails(c, query)
+	if c.Query("view") == "details" {
+		if format == "xlsx" {
+			exportReportLeaveDetails(c, query)
+		} else {
+			reportLeaveDetails(c, query)
+		}
 		return
 	}
 	result := reportResult{From: from, To: to, Dimension: key}
@@ -177,6 +182,15 @@ type reportLeaveDetail struct {
 	DurationSeconds int64     `json:"durationSeconds"`
 }
 
+func reportLeaveDetailRows(query *gorm.DB) *gorm.DB {
+	return query.Select("l.id,s.name AS student_name,s.student_no,cl.name AS class_name,l.leave_type,l.status,l.start_at,l.end_at").
+		Order("l.start_at DESC,l.id DESC")
+}
+
+func (row reportLeaveDetail) durationSeconds() int64 {
+	return int64(reportWallTime(row.EndAt).Sub(reportWallTime(row.StartAt)) / time.Second)
+}
+
 func reportLeaveDetails(c *gin.Context, query *gorm.DB) {
 	page, pageErr := strconv.Atoi(c.DefaultQuery("page", "1"))
 	size, sizeErr := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
@@ -185,21 +199,73 @@ func reportLeaveDetails(c *gin.Context, query *gorm.DB) {
 		return
 	}
 	var total int64
-	var rows = make([]reportLeaveDetail, 0, size)
+	rows := make([]reportLeaveDetail, 0, size)
 	if err := query.Count(&total).Error; err != nil {
 		leaveFail(c, 500, "统计请假学生明细失败")
 		return
 	}
-	if err := query.Select("l.id,s.name AS student_name,s.student_no,cl.name AS class_name,l.leave_type,l.status,l.start_at,l.end_at").
-		Order("l.start_at DESC,l.id DESC").Limit(size).Offset((page - 1) * size).Scan(&rows).Error; err != nil {
+	if err := reportLeaveDetailRows(query).Limit(size).Offset((page - 1) * size).Scan(&rows).Error; err != nil {
 		leaveFail(c, 500, "查询请假学生明细失败")
 		return
 	}
 	for i := range rows {
 		row := &rows[i]
-		row.DurationSeconds = int64(reportWallTime(row.EndAt).Sub(reportWallTime(row.StartAt)) / time.Second)
+		row.DurationSeconds = row.durationSeconds()
 	}
 	leaveOK(c, gin.H{"list": rows, "total": total, "page": page, "pageSize": size})
+}
+
+func exportReportLeaveDetails(c *gin.Context, query *gorm.DB) {
+	rows, err := reportLeaveDetailRows(query).Rows()
+	if err != nil {
+		leaveFail(c, 500, "查询导出明细失败")
+		return
+	}
+	defer rows.Close()
+
+	file := excelize.NewFile()
+	defer file.Close()
+	fail := func() { leaveFail(c, 500, "生成请假明细 Excel 失败") }
+	const sheet = "请假学生明细"
+	if err := file.SetSheetName("Sheet1", sheet); err != nil {
+		fail()
+		return
+	}
+	durationFormat := "[h]:mm:ss"
+	durationStyle, err := file.NewStyle(&excelize.Style{CustomNumFmt: &durationFormat})
+	if err != nil {
+		fail()
+		return
+	}
+	stream, err := file.NewStreamWriter(sheet)
+	if err != nil || stream.SetColWidth(1, 8, 23) != nil ||
+		stream.SetRow("A1", []any{"姓名", "学号", "班级", "请假类型", "审批状态", "开始时间", "结束时间", "请假时长（小时:分:秒）"}) != nil {
+		fail()
+		return
+	}
+	types := map[string]string{"sick": "病假", "personal": "事假", "other": "其他"}
+	statuses := map[string]string{"pending": "待审批", "approved": "已通过", "rejected": "已驳回", "cancelled": "已撤销"}
+	for index := 2; rows.Next(); index++ {
+		var row reportLeaveDetail
+		if err := query.ScanRows(rows, &row); err != nil {
+			fail()
+			return
+		}
+		values := []any{
+			row.StudentName, row.StudentNo, row.ClassName, types[row.LeaveType], statuses[row.Status],
+			row.StartAt.Format(time.DateTime), row.EndAt.Format(time.DateTime),
+			excelize.Cell{StyleID: durationStyle, Value: float64(row.durationSeconds()) / 86400},
+		}
+		if err := stream.SetRow("A"+strconv.Itoa(index), values); err != nil {
+			fail()
+			return
+		}
+	}
+	if rows.Err() != nil || stream.Flush() != nil {
+		fail()
+		return
+	}
+	excelSend(c, file, "university-leave-details")
 }
 
 // DATETIME values are wall-clock timestamps. Normalize their location without shifting them.
