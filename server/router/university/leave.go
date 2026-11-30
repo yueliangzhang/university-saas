@@ -11,6 +11,7 @@ import (
 	"github.com/flipped-aurora/gin-vue-admin/server/middleware"
 	"github.com/flipped-aurora/gin-vue-admin/server/utils"
 	"github.com/gin-gonic/gin"
+	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )
 
@@ -52,6 +53,15 @@ func leaveOK(c *gin.Context, data interface{}) {
 func leaveFail(c *gin.Context, status int, msg string) { c.JSON(status, gin.H{"code": 7, "msg": msg}) }
 func leaveTenant(c *gin.Context) (uint64, bool)        { return middleware.GetTenantID(c) }
 func leaveTime(s string) (time.Time, error)            { return time.Parse("2006-01-02 15:04:05", s) }
+
+// MySQL converts bound time.Time values to the connection location before writing DATETIME.
+func leaveTimeForWrite(db *gorm.DB, value time.Time) time.Time {
+	if dialector, ok := db.Dialector.(*mysql.Dialector); ok && dialector.DSNConfig != nil && dialector.DSNConfig.Loc != nil {
+		return time.Date(value.Year(), value.Month(), value.Day(), value.Hour(), value.Minute(), value.Second(), value.Nanosecond(), dialector.DSNConfig.Loc)
+	}
+	return value
+}
+
 func leaveStudentValid(tx *gorm.DB, tenantID, studentID uint64) (bool, error) {
 	var count int64
 	err := tx.Table("uni_students s").Where("s.tenant_id=? AND s.id=? AND s.status=1", tenantID, studentID).Count(&count).Error
@@ -153,6 +163,7 @@ func leaveWrite(update bool) gin.HandlerFunc {
 			leaveFail(c, 400, "学生不存在、不在读或不属于当前高校")
 			return
 		}
+		start, end = leaveTimeForWrite(db, start), leaveTimeForWrite(db, end)
 		if update {
 			tx := db.Model(&uniLeave{}).Where("tenant_id=? AND id=? AND status='pending'", tid, in.ID).Updates(map[string]interface{}{"student_id": in.StudentID, "leave_type": in.LeaveType, "reason": in.Reason, "start_at": start, "end_at": end})
 			if tx.Error != nil {

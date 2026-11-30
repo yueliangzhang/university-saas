@@ -173,7 +173,7 @@ func studentLeaveCreate(c *gin.Context) {
 		studentAuthError(c, 400, "开始时间必须晚于当前时间")
 		return
 	}
-	row := uniLeave{TenantID: tid, StudentID: sid, LeaveType: in.LeaveType, Reason: in.Reason, StartAt: start, EndAt: end, Status: "pending"}
+	row := uniLeave{TenantID: tid, StudentID: sid, LeaveType: in.LeaveType, Reason: in.Reason, StartAt: leaveTimeForWrite(global.GVA_DB, start), EndAt: leaveTimeForWrite(global.GVA_DB, end), Status: "pending"}
 	if err := global.GVA_DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&row).Error; err != nil {
 			return err
