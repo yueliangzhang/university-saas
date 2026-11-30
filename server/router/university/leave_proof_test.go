@@ -153,9 +153,11 @@ func TestStudentLeaveOptionalProof(t *testing.T) {
 	var result struct {
 		Data struct {
 			List []struct {
-				ID         uint64 `json:"id"`
-				HasProof   bool   `json:"hasProof"`
-				ProofCount int    `json:"proofCount"`
+				ID         uint64    `json:"id"`
+				StartAt    time.Time `json:"startAt"`
+				EndAt      time.Time `json:"endAt"`
+				HasProof   bool      `json:"hasProof"`
+				ProofCount int       `json:"proofCount"`
 			} `json:"list"`
 		} `json:"data"`
 	}
@@ -165,6 +167,12 @@ func TestStudentLeaveOptionalProof(t *testing.T) {
 	if rows := result.Data.List; len(rows) != 2 || rows[0].ID != 2 || !rows[0].HasProof || rows[0].ProofCount != 5 || rows[1].HasProof || rows[1].ProofCount != 0 {
 		t.Fatalf("unexpected leave list: %s", response.Body)
 	}
+	for _, row := range result.Data.List {
+		if row.StartAt.Format(layout) != fields["startAt"] || row.EndAt.Format(layout) != fields["endAt"] {
+			t.Fatalf("leave times changed during submit/read: %+v", row)
+		}
+	}
+
 	for _, tc := range []struct {
 		url   string
 		index byte

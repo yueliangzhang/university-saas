@@ -99,8 +99,22 @@
               <el-radio-button v-for="(label, key) in leaveTypes" :key="key" :value="key">{{ label }}</el-radio-button>
             </el-radio-group>
           </el-form-item>
-          <el-form-item label="开始时间" required :error="leaveErrors.startAt"><el-date-picker v-model="leaveForm.startAt" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" style="width:100%" placeholder="请选择开始时间" :disabled-date="beforeToday" @change="clearLeaveTimeErrors"/></el-form-item>
-          <el-form-item label="结束时间" required :error="leaveErrors.endAt"><el-date-picker v-model="leaveForm.endAt" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" style="width:100%" placeholder="请选择结束时间" :disabled-date="beforeStartDate" @change="clearLeaveTimeErrors"/></el-form-item>
+          <el-form-item label="开始时间" required :error="leaveErrors.startAt">
+            <div class="application-time-fields">
+              <el-date-picker v-model="leaveForm.startDate" type="date" format="YYYY-MM-DD" value-format="YYYY-MM-DD"
+                placeholder="开始日期" aria-label="开始日期" :disabled-date="beforeToday" @change="clearLeaveTimeErrors" />
+              <el-time-picker v-model="leaveForm.startTime" format="HH:mm" value-format="HH:mm"
+                placeholder="开始时刻" aria-label="开始时刻" @change="clearLeaveTimeErrors" />
+            </div>
+          </el-form-item>
+          <el-form-item label="结束时间" required :error="leaveErrors.endAt">
+            <div class="application-time-fields">
+              <el-date-picker v-model="leaveForm.endDate" type="date" format="YYYY-MM-DD" value-format="YYYY-MM-DD"
+                placeholder="结束日期" aria-label="结束日期" :disabled-date="beforeStartDate" @change="clearLeaveTimeErrors" />
+              <el-time-picker v-model="leaveForm.endTime" format="HH:mm" value-format="HH:mm"
+                placeholder="结束时刻" aria-label="结束时刻" @change="clearLeaveTimeErrors" />
+            </div>
+          </el-form-item>
           <p v-if="leaveDuration" class="application-duration">请假时长 <strong>{{ leaveDuration }}</strong></p>
           <el-form-item label="请假原因" required :error="leaveErrors.reason"><el-input v-model="leaveForm.reason" type="textarea" :rows="4" maxlength="2000" show-word-limit placeholder="请简要说明请假原因" @input="delete leaveErrors.reason"/></el-form-item>
           <el-form-item label="证明文件（选填）">
@@ -253,7 +267,8 @@ const leaveDialog = ref(false)
 const leaveProofs = ref([])
 const maxProofCount = 5
 const maxProofSize = 5 * 1024 * 1024
-const leaveForm = ref({ leaveType: 'personal', reason: '', startAt: '', endAt: '' })
+const emptyLeaveForm = () => ({ leaveType: 'personal', reason: '', startDate: '', startTime: '', endDate: '', endTime: '' })
+const leaveForm = ref(emptyLeaveForm())
 const leaveErrors = ref({})
 const statusFilter = ref('all')
 const dateFilter = ref(null)
@@ -286,17 +301,22 @@ const stats = computed(() => [
 const statusType = status => ({ pending: 'warning', approved: 'success', rejected: 'danger', cancelled: 'info' })[status] || 'info'
 const leaveFmt = value => value ? String(value).replace('T', ' ').slice(0, 16) : ''
 const formatDuration = (start, end) => {
-  const minutes = Math.round((Date.parse(leaveFmt(end).replace(' ', 'T')) - Date.parse(leaveFmt(start).replace(' ', 'T'))) / 60000)
+  const minutes = Math.round((Date.parse(leaveFmt(end).replace(' ', 'T') + 'Z') - Date.parse(leaveFmt(start).replace(' ', 'T') + 'Z')) / 60000)
   if (!(minutes > 0)) return ''
   const days = Math.floor(minutes / 1440)
   const hours = Math.floor(minutes / 60) % 24
   const remainder = minutes % 60
   return [days && `${days}天`, hours && `${hours}小时`, remainder && `${remainder}分钟`].filter(Boolean).join('')
 }
-const leaveDuration = computed(() => formatDuration(leaveForm.value.startAt, leaveForm.value.endAt))
+const leaveTimeText = (date, time) => date && time ? `${date} ${time}:00` : ''
+const leaveTimes = computed(() => {
+  const { startDate, startTime, endDate, endTime } = leaveForm.value
+  return { startAt: leaveTimeText(startDate, startTime), endAt: leaveTimeText(endDate, endTime) }
+})
+const leaveDuration = computed(() => formatDuration(leaveTimes.value.startAt, leaveTimes.value.endAt))
 const beforeToday = day => day < new Date(new Date().setHours(0, 0, 0, 0))
 const beforeStartDate = day => beforeToday(day) ||
-  Boolean(leaveForm.value.startAt && day < new Date(leaveForm.value.startAt.slice(0, 10) + 'T00:00:00'))
+  Boolean(leaveForm.value.startDate && day < new Date(leaveForm.value.startDate + 'T00:00:00'))
 
 const loadDashboard = async () => {
   if (!token.value) return
@@ -382,7 +402,7 @@ const selectProof = event => {
   leaveProofs.value.push(...files)
 }
 const openLeaveDialog = () => {
-  leaveForm.value = { leaveType: 'personal', reason: '', startAt: '', endAt: '' }
+  leaveForm.value = emptyLeaveForm()
   leaveProofs.value = []
   leaveErrors.value = {}
   leaveDialog.value = true
@@ -415,7 +435,7 @@ const downloadProof = async (row, index) => {
 const submitLeave = async () => {
   if (leaveSaving.value) return
   const f = leaveForm.value
-  const fields = { leaveType: f.leaveType, reason: f.reason.trim(), startAt: f.startAt, endAt: f.endAt }
+  const fields = { leaveType: f.leaveType, reason: f.reason.trim(), ...leaveTimes.value }
   if (!validateLeave(fields)) return
   leaveSaving.value = true
   try {
@@ -581,6 +601,8 @@ html, body {
 .date-error { color: var(--el-color-danger); margin-bottom: 12px; }
 :global(html.dark) .record-filters input { color-scheme: dark; }
 .application-advisor { display: flex; justify-content: space-between; padding: 12px 14px; border-radius: 10px; margin-bottom: 16px; background: var(--el-fill-color-light); }
+.application-time-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; }
+.application-time-fields :deep(.el-date-editor) { width: 100%; }
 .application-duration { margin: -4px 0 16px; display: flex; justify-content: space-between; }
 .leave-details { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px 16px; }
 .leave-details dt { color: var(--student-muted); }
