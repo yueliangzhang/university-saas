@@ -23,6 +23,11 @@
         <el-table-column prop="teacherNo" label="工号" min-width="120" />
         <el-table-column prop="name" label="姓名" min-width="140" />
         <el-table-column label="账号状态" min-width="130"><template #default="{row}"><el-tag v-if="account(row.id)" :type="account(row.id).status===1?'success':'info'">{{account(row.id).status===1?'正常':'停用'}}</el-tag><el-tag v-else type="warning">未开通</el-tag></template></el-table-column>
+        <el-table-column label="最后登录时间" min-width="180">
+          <template #default="{ row }">
+            {{ account(row.id)?.lastLoginAt ? formatTimeToStr(account(row.id).lastLoginAt) : '—' }}
+          </template>
+        </el-table-column>
         <el-table-column label="操作" min-width="230"><template #default="{row}"><el-button v-if="!account(row.id)" type="primary" link @click="passwordDialog(row,false)">开通账号</el-button><template v-else><el-button type="primary" link @click="passwordDialog(row,true)">重置密码</el-button><el-button type="warning" link @click="toggle(row)">{{account(row.id).status===1?'停用':'启用'}}</el-button></template></template></el-table-column>
       </el-table>
       <el-table v-else v-loading="loading" :data="pageRows" row-key="id" style="width:100%" empty-text="暂无符合条件的班级">
@@ -49,6 +54,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import request from '@/utils/request'
+import { formatTimeToStr } from '@/utils/date'
 const teachers=ref([]),accounts=ref([]),classes=ref([]),advisors=ref([]),loading=ref(false),saving=ref(false),dialog=ref(false),selected=ref(null),reset=ref(false),password=ref('')
 const props = defineProps({
   mode: { type: String, default: 'accounts' },
